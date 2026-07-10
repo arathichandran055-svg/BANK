@@ -1,0 +1,118 @@
+"""
+log_server_simulator.py
+------------------------
+Pretends to be 3 "high-velocity" bank branch servers
+(Bank-Chennai, Bank-Delhi, Bank-Mumbai). Each one is a tiny TCP server
+that, the moment a client (our harvester daemon) connects, starts
+firing log lines continuously, forever, at random intervals.
+
+Run this FIRST, in its own terminal, and leave it running.
+"""
+
+import socket
+import threading
+import random
+import time
+from datetime import datetime
+
+# One (name, port) per simulated bank branch server
+BRANCHES = [
+    ("bank-chennai", 9001),
+    ("bank-delhi", 9002),
+    ("bank-mumbai", 9003),
+]
+
+LEVELS = ["INFO", "WARNING", "ERROR", "DEBUG"]
+
+# Sample message templates per level, to make the logs feel real
+MESSAGE_TEMPLATES = {
+    "INFO": [
+        "Transaction#{oid} processed successfully",
+        "Account#{oid} balance inquiry completed",
+        "Funds transfer#{oid} credited to beneficiary",
+        "Account#{oid} statement generated",
+        "Login successful for Account#{oid}",
+    ],
+    "WARNING": [
+        "Transaction#{oid} pending manual review",
+        "Account#{oid} nearing minimum balance threshold",
+        "High transaction volume detected near Account#{oid}",
+        "OTP retry limit approaching for Transaction#{oid}",
+    ],
+    "ERROR": [
+        "Payment gateway timeout for Transaction#{oid}",
+        "Transaction#{oid} declined due to insufficient funds",
+        "Core banking API failure for Account#{oid}",
+        "Transaction#{oid} failed fraud detection check",
+    ],
+    "DEBUG": [
+        "Cache miss while fetching account details for Account#{oid}",
+        "Retrying DB write for Transaction#{oid}",
+    ],
+}
+
+
+def build_log_line(branch_name):
+    """Builds ONE well-formed log line as a plain text string."""
+    level = random.choice(LEVELS)
+    oid = random.randint(1000, 9999)
+    message = random.choice(MESSAGE_TEMPLATES[level]).format(oid=oid)
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # Pipe-separated format -> this is exactly what our regex will validate later
+    return f"{timestamp} | {level} | {branch_name} | {message}\n"
+
+
+def handle_client(conn, branch_name):
+    """Keeps sending log lines to whoever connected, until they disconnect."""
+    print(f"[{branch_name}] harvester connected, streaming logs...")
+    try:
+        while True:
+            line = build_log_line(branch_name)
+            conn.sendall(line.encode("utf-8"))
+            # Random delay simulates "high velocity" bursty traffic
+            time.sleep(random.uniform(0.05, 0.4))
+
+            # Occasionally send a corrupted/garbled line on purpose,
+            # so your regex validator has something real to reject.
+            if random.random() < 0.05:
+                conn.sendall(b"CORRUPTED_LINE_NO_STRUCTURE_HERE\n")
+    except (BrokenPipeError, ConnectionResetError):
+        print(f"[{branch_name}] harvester disconnected.")
+    finally:
+        conn.close()
+
+
+def run_branch_server(branch_name, port):
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server_sock.bind(("127.0.0.1", port))
+    server_sock.listen(1)
+    print(f"[{branch_name}] listening on port {port}...")
+
+    while True:
+        conn, addr = server_sock.accept()
+        client_thread = threading.Thread(
+            target=handle_client, args=(conn, branch_name), daemon=True
+        )
+        client_thread.start()
+
+
+if __name__ == "__main__":
+    threads = []
+    for name, port in BRANCHES:
+        t = threading.Thread(target=run_branch_server, args=(name, port), daemon=True)
+        t.start()
+        threads.append(t)
+
+    print("\nAll simulated bank branch servers are up. Press Ctrl+C to stop.\n")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nShutting down simulator.")
+
+def main():
+    print("Log Server Started")
+
+if __name__ == "__main__":
+    main()
